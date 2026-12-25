@@ -19,7 +19,9 @@ namespace {
     // Writes a short 1080p MJPEG file (solid-color frames) to stand in for a camera. Returns "" if this
     // OpenCV build can't encode MJPEG.
     std::string make_test_video(int frame_count) {
-        const std::string path = testing::TempDir() + "camera_capture_test.avi";
+        // One file per test: ctest -j runs them as separate processes at the same time.
+        const std::string path = testing::TempDir() + "camera_capture_test_" +
+                                 testing::UnitTest::GetInstance()->current_test_info()->name() + ".avi";
         cv::VideoWriter writer(path, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 30.0, {kWidth, kHeight});
         if (!writer.isOpened()) return "";
         for (int i = 0; i < frame_count; ++i) {
