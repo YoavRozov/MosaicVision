@@ -19,5 +19,7 @@ On Windows only the threading code and its tests (`infrastructure_tests`) are bu
 
 `src/Main.cpp` is a handwritten example of what `tools/generate_main.py` generates. A test keeps the two identical.
 
-## Credits and license
-The NAPA components (`NapaTagDetector`, `NapaSingleTagEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only. A program built with them is covered by the GPL. To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.
+## License and credits
+MosaicVision is licensed under the [GNU General Public License v3.0](LICENSE).
+
+The NAPA components (`NapaTagDetector`, `NapaSingleTagEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only (see [NOTICE](NOTICE)). To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.
