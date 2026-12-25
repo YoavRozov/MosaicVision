@@ -1,8 +1,94 @@
-#include "Main.hpp"
+#include "config/CameraIntrinsics.hpp"
+#include "config/RuntimeConfig.hpp"
+#include "infrastructure/BroadcastChannel.hpp"
+#include "infrastructure/Executor.hpp"
+#include "infrastructure/ShutdownSignal.hpp"
+#include "infrastructure/Worker.hpp"
+#include "stages/capture/CameraCapture.hpp"
+#include "stages/detect/ArucoTagDetector.hpp"
+#include "stages/detect/NapaTagDetector.hpp"
+#include "stages/estimate/NapaSingleTagEstimator.hpp"
+#include "stages/estimate/OpenCvSingleTagEstimator.hpp"
+#include "stages/publish/ConsolePublisher.hpp"
+#include "stages/publish/NetworkTablesPublisher.hpp"
+#include "types/Detections.hpp"
+#include "types/TagPose.hpp"
 
+#include <exception>
+#include <functional>
 #include <iostream>
+#include <string>
 
-int main() {
-    std::cout << "Hello, World!" << std::endl;
-    return 0;
+using namespace mosaic;
+
+namespace {
+    void run(const std::string& runtime_config_path) {
+        const ShutdownSignal shutdown;  // before any thread exists
+        const config::RuntimeConfig runtime(runtime_config_path);
+
+        // Cameras
+        capture::CameraCapture front_camera({.device = "/dev/video0", .width = 1280, .height = 720, .fps = 30, .cpu = 0, .max_readers = 2, .playback = false, .require_at_start = false});
+        const auto front_intrinsics = runtime.get<config::CameraIntrinsics>("cameras", "front");
+
+        // Channels
+        channel::BroadcastChannel<Detections<TagDetection>> tags_napa_channel(1, Detections<TagDetection>::make_slot);
+        channel::BroadcastChannel<Detections<TagDetection>> tags_aruco_channel(1, Detections<TagDetection>::make_slot);
+        channel::BroadcastChannel<Detections<TagPose>> poses_napa_channel(2, Detections<TagPose>::make_slot);
+        channel::BroadcastChannel<Detections<TagPose>> poses_opencv_channel(1, Detections<TagPose>::make_slot);
+
+        // Detectors
+        detect::NapaTagDetector tags_napa_detector(runtime.get<detect::NapaTagDetectorConfig>("detectors", "tags_napa"));
+        detect::ArucoTagDetector tags_aruco_detector(runtime.get<detect::ArucoTagDetectorConfig>("detectors", "tags_aruco"));
+
+        // Estimators
+        estimate::NapaSingleTagEstimator poses_napa_estimator(front_intrinsics, runtime.get<estimate::SingleTagEstimatorConfig>("estimators", "poses_napa"));
+        estimate::OpenCvSingleTagEstimator poses_opencv_estimator(front_intrinsics, runtime.get<estimate::SingleTagEstimatorConfig>("estimators", "poses_opencv"));
+
+        // Publishers
+        publish::NetworkTablesPublisher network_publisher(runtime.get<publish::NetworkTablesPublisherConfig>("publishers", "network"));
+        publish::ConsolePublisher console_publisher(runtime.get<publish::ConsolePublisherConfig>("publishers", "console"));
+
+        // Threads
+        pipeline::Worker detector0_worker(
+            {.name = "detector0", .cpu = 1},
+            pipeline::make_executor(std::bind_front(&detect::NapaTagDetector::detect, &tags_napa_detector), tags_napa_channel, front_camera.make_reader()));
+        pipeline::Worker detector1_worker(
+            {.name = "detector1", .cpu = 2},
+            pipeline::make_executor(std::bind_front(&detect::ArucoTagDetector::detect, &tags_aruco_detector), tags_aruco_channel, front_camera.make_reader()));
+        pipeline::Worker estimator0_worker(
+            {.name = "estimator0", .cpu = 3},
+            pipeline::make_executor(std::bind_front(&estimate::NapaSingleTagEstimator::estimate, &poses_napa_estimator), poses_napa_channel, tags_napa_channel.make_reader()),
+            pipeline::make_executor(std::bind_front(&estimate::OpenCvSingleTagEstimator::estimate, &poses_opencv_estimator), poses_opencv_channel, tags_aruco_channel.make_reader()));
+        pipeline::Worker publisher0_worker(
+            {.name = "publisher0", .cpu = 0},
+            pipeline::make_sink(network_publisher.topic<TagPose>("poses_napa"), poses_napa_channel.make_reader()),
+            pipeline::make_sink(network_publisher.topic<TagPose>("poses_opencv"), poses_opencv_channel.make_reader()),
+            pipeline::make_sink(console_publisher.topic<TagPose>("poses_napa"), poses_napa_channel.make_reader()));
+
+        // Consumers first, so nothing is missed
+        publisher0_worker.start();
+        estimator0_worker.start();
+        detector1_worker.start();
+        detector0_worker.start();
+        front_camera.start();
+
+        std::cout << "MosaicVision is running, press Ctrl+C to stop" << std::endl;
+        shutdown.wait();
+        std::cout << "Stopping" << std::endl;
+        front_camera.stop();
+    }  // the workers stop here, last stage first
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "usage: " << argv[0] << " <runtime.yaml>\n";
+        return 2;
+    }
+    try {
+        run(argv[1]);
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "MosaicVision: " << e.what() << "\n";
+        return 1;
+    }
 }

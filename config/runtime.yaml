@@ -1,0 +1,44 @@
+%YAML:1.0
+---
+# Read when the program starts: restart it after a change, no rebuild needed.
+# Entries are named after the ids in pipeline.yaml. Missing keys use the defaults shown; unknown keys are errors.
+
+cameras:
+  front:
+    # PLACEHOLDER VALUES: a rough guess for a 70 degree lens at 1280x720. Poses are only as good as this
+    # calibration, so replace it with your camera's own.
+    fx: 914.0
+    fy: 914.0
+    cx: 639.5
+    cy: 359.5
+    distortion: [ 0.0, 0.0, 0.0, 0.0, 0.0 ]
+
+detectors:
+  tags_napa:
+    min_tag_px: 22
+    max_corrected_bits: 3
+    min_contrast: 20
+    fit_tag_edges: false
+    threads: 1
+  tags_aruco:
+    corner_refinement: "subpix"   # none, subpix, contour, apriltag
+    use_aruco3: false
+    max_corrected_bits: 3
+
+estimators:
+  poses_napa:
+    tag_size_m: 0.1651
+    corner_noise_px: 1.0
+    max_reprojection_error_px: 5.0
+  poses_opencv:
+    tag_size_m: 0.1651
+    corner_noise_px: 1.0
+    max_reprojection_error_px: 5.0
+
+publishers:
+  network:
+    server: "127.0.0.1"           # on the robot, remove this line and set your number: team: 1234
+    client_name: "mosaic"
+    table: "/Mosaic"
+  console:
+    min_interval_ms: 200
