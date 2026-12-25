@@ -2,11 +2,12 @@
 
 #include "infrastructure/BroadcastChannel.hpp"
 #include "infrastructure/ThreadUtils.hpp"
+#include "types/Frame.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
 
-#include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -36,11 +37,7 @@
 
 namespace mosaic::capture {
 
-    struct Frame {
-        cv::Mat image;                                    // BGR, CV_8UC3, width x height - owned by the channel slot
-        std::chrono::steady_clock::time_point timestamp;  // taken right after the camera handed the frame over
-        std::uint64_t id = 0;                             // 1, 2, 3, ... counts frames captured by this camera
-    };
+    using mosaic::Frame;
 
     struct CameraConfig {
         // Prefer a stable path such as /dev/v4l/by-id/usb-... : /dev/videoN numbers change between boots/ports.
@@ -52,6 +49,8 @@ namespace mosaic::capture {
         std::uint32_t max_readers = 2;  // how many stages will read this camera
         int driver_buffers = 1;         // V4L2 queue depth (best effort - fewer = lower latency)
         int api = cv::CAP_V4L2;         // cv::VideoCapture backend (CAP_ANY lets tests use a video file)
+        bool playback = false;          // device is a video file: play it at `fps`, starting over at the end
+        bool require_at_start = true;   // false: if the camera is missing at start(), keep trying instead of throwing
         bool require_mjpg = false;      // true: refuse cameras that won't switch to MJPG (raw 1080p is slow on USB 2)
     };
 
@@ -76,7 +75,10 @@ namespace mosaic::capture {
         // the capture thread. Later disconnects are handled inside the thread by reconnecting.
         void start() {
             if (started_) throw std::logic_error("CameraCapture: start() can only be called once");
-            if (!open_camera()) throw std::runtime_error("CameraCapture: cannot open " + describe());
+            if (!open_camera()) {
+                if (cfg_.require_at_start) throw std::runtime_error("CameraCapture: cannot open " + describe());
+                std::cerr << "[capture] cannot open " << describe() << " yet, will keep trying\n";
+            }
             started_ = true;
             thread_ = std::jthread([this](std::stop_token st) { run(st); });
         }
@@ -101,7 +103,7 @@ namespace mosaic::capture {
 
         bool open_camera() {
             cap_.release();
-            if (!cap_.open(cfg_.device, cfg_.api)) return false;
+            if (!cap_.open(cfg_.device, cfg_.playback ? static_cast<int>(cv::CAP_ANY) : cfg_.api)) return false;
 
             // Order matters for V4L2: pixel format first, then size, then frame rate.
             cap_.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
@@ -145,6 +147,7 @@ namespace mosaic::capture {
             setup_current_thread("capture", cfg_.cpu);
 
             int failures = 0;
+            auto next_playback_frame = std::chrono::steady_clock::now();
             bool warned_realloc = false;
             while (!st.stop_requested()) {
                 if (!cap_.isOpened()) {  // first connection was made in start(); this is the reconnect path
@@ -158,6 +161,10 @@ namespace mosaic::capture {
                 // grab() blocks until the camera delivers a frame, so the timestamp taken right after it is
                 // the closest we get to the capture time. retrieve() then decodes into the slot.
                 if (!cap_.grab()) {
+                    if (cfg_.playback) {  // end of the file: reopen it
+                        cap_.release();
+                        continue;
+                    }
                     if (++failures >= kMaxConsecutiveFailures) {
                         std::cerr << "[capture] lost " << cfg_.device << ", reconnecting\n";
                         cap_.release();
@@ -167,6 +174,11 @@ namespace mosaic::capture {
                     continue;
                 }
                 failures = 0;
+                if (cfg_.playback) {
+                    next_playback_frame = std::max(next_playback_frame + 1'000'000us / cfg_.fps,
+                                                   std::chrono::steady_clock::now());
+                    std::this_thread::sleep_until(next_playback_frame);
+                }
                 const auto timestamp = std::chrono::steady_clock::now();
 
                 auto slot = channel_.begin_write();  // destroyed without commit() == nothing published
