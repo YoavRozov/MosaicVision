@@ -115,9 +115,12 @@ if(BUILD_TESTING)
         target_link_libraries(capture_tests PRIVATE mosaic_pipeline)
 
         mosaic_add_tests(stage_tests
+                tests/config/FieldLayoutTest.cpp
                 tests/config/RuntimeConfigTest.cpp
+                tests/network/HeadingTest.cpp
                 tests/stages/detect/TagDetectorTest.cpp
-                tests/stages/estimate/SingleTagEstimatorTest.cpp
+                tests/stages/estimate/GyroRobotPoseEstimatorTest.cpp
+                tests/stages/estimate/RobotPoseEstimatorTest.cpp
                 tests/stages/publish/PublisherTest.cpp
                 tests/PipelineTest.cpp
         )

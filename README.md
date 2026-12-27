@@ -15,11 +15,25 @@ On Windows only the threading code and its tests (`infrastructure_tests`) are bu
 
 ## Configuration
 - `config/pipeline.yaml`: which cameras, detectors, estimators and publishers run, and on which CPU. Compiled in, so rebuild after a change. Use another file with `-DMOSAIC_PIPELINE=<file>`.
-- `config/runtime.yaml`: camera calibration, tuning and network settings. Read at startup.
+- `config/runtime.yaml`: field map, roboRIO connection, camera calibration and position on the robot, and tuning. Read at startup.
+- `field_maps/`: AprilTag maps, in WPILib's own file format and frame.
 
 `src/Main.cpp` is a handwritten example of what `tools/generate_main.py` generates. A test keeps the two identical.
+
+## Using the robot's gyro
+`NapaGyroRobotPoseEstimator` and `OpenCvGyroRobotPoseEstimator` also use the robot's heading, like Limelight's MegaTag2. They are much more accurate with a single tag or distant tags. The robot program has to send its heading on the field (0 = facing away from the blue alliance's wall, counter-clockwise positive, whichever alliance you are on):
+```java
+private final StructPublisher<Rotation2d> headingPublisher = NetworkTableInstance.getDefault()
+    .getStructTopic("/Mosaic/heading", Rotation2d.struct)
+    .publish(PubSubOption.keepDuplicates(true)); // or nothing is sent while the robot stands still
+
+// In every loop:
+headingPublisher.set(heading, RobotController.getFPGATime()); // when the gyro was read, in microseconds
+NetworkTableInstance.getDefault().flush();
+```
+Without a heading they publish no pose, and print a message. Don't let vision change the heading you send: give `addVisionMeasurement` a very large std dev for the rotation, e.g. `9999999`.
 
 ## License and credits
 MosaicVision is licensed under the [GNU General Public License v3.0](LICENSE).
 
-The NAPA components (`NapaTagDetector`, `NapaSingleTagEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only (see [NOTICE](NOTICE)). To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.
+The NAPA components (`NapaTagDetector`, `NapaRobotPoseEstimator`, `NapaGyroRobotPoseEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only (see [NOTICE](NOTICE)). To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.

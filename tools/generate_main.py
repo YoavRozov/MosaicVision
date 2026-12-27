@@ -25,13 +25,16 @@ class Component:
     cpp_config: str
     input: str = ""  # type it reads ("" = anything, for publishers)
     output: str = ""  # type it produces
+    uses_heading: bool = False
+    uses_network: bool = False
 
 
 FRAME = "Frame"
 TAG_DETECTIONS = "Detections<TagDetection>"
-TAG_POSES = "Detections<TagPose>"
+ROBOT_POSES = "Detections<RobotPose>"
 
-_SINGLE_TAG_CONFIG = "estimate::SingleTagEstimatorConfig"
+_ROBOT_POSE_CONFIG = "estimate::RobotPoseEstimatorConfig"
+_GYRO_POSE_CONFIG = "estimate::GyroRobotPoseEstimatorConfig"
 
 COMPONENTS: dict[str, dict[str, Component]] = {
     "detectors": {
@@ -43,26 +46,33 @@ COMPONENTS: dict[str, dict[str, Component]] = {
             FRAME, TAG_DETECTIONS),
     },
     "estimators": {
-        "NapaSingleTagEstimator": Component(
-            "stages/estimate/NapaSingleTagEstimator.hpp", "estimate::NapaSingleTagEstimator", _SINGLE_TAG_CONFIG,
-            TAG_DETECTIONS, TAG_POSES),
-        "OpenCvSingleTagEstimator": Component(
-            "stages/estimate/OpenCvSingleTagEstimator.hpp", "estimate::OpenCvSingleTagEstimator", _SINGLE_TAG_CONFIG,
-            TAG_DETECTIONS, TAG_POSES),
+        "NapaRobotPoseEstimator": Component(
+            "stages/estimate/NapaRobotPoseEstimator.hpp", "estimate::NapaRobotPoseEstimator", _ROBOT_POSE_CONFIG,
+            TAG_DETECTIONS, ROBOT_POSES),
+        "OpenCvRobotPoseEstimator": Component(
+            "stages/estimate/OpenCvRobotPoseEstimator.hpp", "estimate::OpenCvRobotPoseEstimator", _ROBOT_POSE_CONFIG,
+            TAG_DETECTIONS, ROBOT_POSES),
+        "NapaGyroRobotPoseEstimator": Component(
+            "stages/estimate/NapaGyroRobotPoseEstimator.hpp", "estimate::NapaGyroRobotPoseEstimator",
+            _GYRO_POSE_CONFIG, TAG_DETECTIONS, ROBOT_POSES, uses_heading=True, uses_network=True),
+        "OpenCvGyroRobotPoseEstimator": Component(
+            "stages/estimate/OpenCvGyroRobotPoseEstimator.hpp", "estimate::OpenCvGyroRobotPoseEstimator",
+            _GYRO_POSE_CONFIG, TAG_DETECTIONS, ROBOT_POSES, uses_heading=True, uses_network=True),
     },
     "publishers": {
         "ConsolePublisher": Component(
             "stages/publish/ConsolePublisher.hpp", "publish::ConsolePublisher", "publish::ConsolePublisherConfig"),
         "NetworkTablesPublisher": Component(
             "stages/publish/NetworkTablesPublisher.hpp", "publish::NetworkTablesPublisher",
-            "publish::NetworkTablesPublisherConfig"),
+            "publish::NetworkTablesPublisherConfig", uses_network=True),
     },
 }
 
 ALWAYS_INCLUDED = [
-    "config/CameraIntrinsics.hpp", "config/RuntimeConfig.hpp", "infrastructure/BroadcastChannel.hpp",
+    "config/CameraSetup.hpp", "config/FieldLayout.hpp", "config/RuntimeConfig.hpp",
+    "infrastructure/BroadcastChannel.hpp",
     "infrastructure/Executor.hpp", "infrastructure/ShutdownSignal.hpp", "infrastructure/Worker.hpp",
-    "stages/capture/CameraCapture.hpp", "types/Detections.hpp", "types/TagPose.hpp",
+    "stages/capture/CameraCapture.hpp", "types/Detections.hpp", "types/RobotPose.hpp",
 ]
 
 # Allowed keys per section: name -> (type, default). A default of ... means the key is required.
@@ -175,10 +185,12 @@ def generate(graph: dict[str, list[dict]]) -> str:
             where, c = f"{section} '{e['id']}'", COMPONENTS[section][e["type"]]
             reader = connect(where, e["source"], c.input)
             camera = camera_of[e["source"]]
-            intrinsics = f"{camera}_intrinsics, " if section == "estimators" else ""
+            setup = f"{camera}_setup, field_layout, " if section == "estimators" else ""
             method = "detect" if section == "detectors" else "estimate"
             variable = f"{e['id']}_{section.removesuffix('s')}"
-            lines.append(f'{c.cpp_class} {variable}({intrinsics}runtime.get<{c.cpp_config}>("{section}", "{e["id"]}"));')
+            heading = ", std::bind_front(&network::HeadingReceiver::at, &heading_receiver)" if c.uses_heading else ""
+            lines.append(
+                f'{c.cpp_class} {variable}({setup}runtime.get<{c.cpp_config}>("{section}", "{e["id"]}"){heading});')
             run_on(where, e["thread"], f"pipeline::make_executor(std::bind_front(&{c.cpp_class}::{method}, &{variable}), "
                                        f"{e['id']}_channel, {reader})")
             produced[e["id"]] = c.output
@@ -192,7 +204,8 @@ def generate(graph: dict[str, list[dict]]) -> str:
         if not e["sources"] or len(set(map(str, e["sources"]))) != len(e["sources"]):
             raise PipelineError(f"{where}: 'sources' must list at least one id, each only once")
         variable = f"{e['id']}_publisher"
-        publishers.append(f'{c.cpp_class} {variable}(runtime.get<{c.cpp_config}>("publishers", "{e["id"]}"));')
+        client = "network_client, " if c.uses_network else ""
+        publishers.append(f'{c.cpp_class} {variable}({client}runtime.get<{c.cpp_config}>("publishers", "{e["id"]}"));')
         for source in e["sources"]:
             reader = connect(where, source, "")
             if output[source] == FRAME:
@@ -214,8 +227,8 @@ def generate(graph: dict[str, list[dict]]) -> str:
             f'.width = {c["width"]}, .height = {c["height"]}, .fps = {c["fps"]}, .cpu = {c["cpu"]}, '
             f'.max_readers = {readers[c["id"]]}, .playback = {_cpp_bool(c["playback"])}, .require_at_start = false}});')
         if any(camera_of[e["id"]] == c["id"] for e in graph["estimators"]):
-            cameras.append(f'const auto {c["id"]}_intrinsics = '
-                           f'runtime.get<config::CameraIntrinsics>("cameras", "{c["id"]}");')
+            cameras.append(f'const auto {c["id"]}_setup = '
+                           f'runtime.get<config::CameraSetup>("cameras", "{c["id"]}");')
 
     channels = [
         f"channel::BroadcastChannel<{output[e['id']]}> {e['id']}_channel({readers[e['id']]}, {output[e['id']]}::make_slot);"
@@ -231,9 +244,23 @@ def generate(graph: dict[str, list[dict]]) -> str:
     starts += [f"{c['id']}_camera.start();" for c in graph["cameras"]]
     stops = [f"{c['id']}_camera.stop();" for c in graph["cameras"]]
 
+    used = [COMPONENTS[s][e["type"]] for s in COMPONENTS for e in graph[s]]
+    headers = {c.header for c in used}
+    network = []
+    if any(c.uses_network for c in used):
+        headers.add("network/NetworkTablesClient.hpp")
+        network.append("const network::NetworkTablesClient network_client("
+                       'runtime.get_section<network::NetworkTablesConfig>("network"));')
+    if any(c.uses_heading for c in used):
+        headers.add("network/HeadingReceiver.hpp")
+        network.append("network::HeadingReceiver heading_receiver("
+                       'network_client, runtime.get_section<network::HeadingConfig>("heading"));')
+
     blocks = [
         ["const ShutdownSignal shutdown;  // before any thread exists",
-         "const config::RuntimeConfig runtime(runtime_config_path);"],
+         "const config::RuntimeConfig runtime(runtime_config_path);",
+         *(["const auto field_layout = config::FieldLayout::load(runtime);"] if estimators else [])],
+        ["// Network", *network] if network else [],
         ["// Cameras", *cameras],
         ["// Channels", *channels],
         ["// Detectors", *detectors],
@@ -246,7 +273,6 @@ def generate(graph: dict[str, list[dict]]) -> str:
     ]
     body = "\n\n".join("\n".join(block) for block in blocks if block)
     body = "\n".join(" " * 8 + line if line else "" for line in body.split("\n"))
-    headers = {COMPONENTS[s][e["type"]].header for s in COMPONENTS for e in graph[s]}
     includes = "\n".join(f'#include "{h}"' for h in sorted(headers.union(ALWAYS_INCLUDED)))
     return TEMPLATE.replace("@INCLUDES@", includes).replace("@BODY@", body)
 

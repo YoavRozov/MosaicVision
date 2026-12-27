@@ -35,14 +35,23 @@ detectors:
     source: front
     thread: detector1
 
-# Types: NapaSingleTagEstimator, OpenCvSingleTagEstimator
+# Types: NapaRobotPoseEstimator, OpenCvRobotPoseEstimator, and with the heading from the robot's gyro:
+#        NapaGyroRobotPoseEstimator, OpenCvGyroRobotPoseEstimator
 estimators:
   - id: poses_napa
-    type: NapaSingleTagEstimator
+    type: NapaRobotPoseEstimator
     source: tags_napa
     thread: estimator0
   - id: poses_opencv
-    type: OpenCvSingleTagEstimator
+    type: OpenCvRobotPoseEstimator
+    source: tags_aruco
+    thread: estimator0
+  - id: poses_napa_gyro
+    type: NapaGyroRobotPoseEstimator
+    source: tags_napa
+    thread: estimator0
+  - id: poses_opencv_gyro
+    type: OpenCvGyroRobotPoseEstimator
     source: tags_aruco
     thread: estimator0
 
@@ -50,7 +59,7 @@ estimators:
 publishers:
   - id: network
     type: NetworkTablesPublisher
-    sources: [poses_napa, poses_opencv]
+    sources: [poses_napa, poses_opencv, poses_napa_gyro, poses_opencv_gyro]
     thread: publisher0
   - id: console
     type: ConsolePublisher

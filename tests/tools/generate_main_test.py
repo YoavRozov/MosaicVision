@@ -25,7 +25,7 @@ class GenerateMainTest(unittest.TestCase):
 
     def test_counts_readers_per_output(self):
         code = build(REFERENCE.replace("sources: [poses_napa]", "sources: [poses_napa, tags_napa]"))
-        self.assertIn("tags_napa_channel(2, ", code)
+        self.assertIn("tags_napa_channel(3, ", code)
         self.assertIn('console_publisher.topic<TagDetection>("tags_napa")', code)
 
     def test_only_includes_used_components(self):
@@ -37,9 +37,24 @@ publishers: [{id: out, type: ConsolePublisher, sources: [tags], thread: t}]
 """)
         self.assertNotIn("Napa", code)
         self.assertNotIn("NetworkTables", code)
-        self.assertNotIn("_intrinsics", code)
+        self.assertNotIn("network", code)
+        self.assertNotIn("heading", code)
+        self.assertNotIn("_setup", code)
+        self.assertNotIn("field_layout", code)
         self.assertIn(r'.device = "C:\\clips\\a \"b\".avi"', code)
         self.assertIn(".playback = true", code)
+
+    def test_gyro_estimators_get_the_heading_without_a_network_publisher(self):
+        code = build("""
+threads: [{id: t}]
+cameras: [{id: cam, device: a.avi}]
+detectors: [{id: tags, type: ArucoTagDetector, source: cam, thread: t}]
+estimators: [{id: poses, type: OpenCvGyroRobotPoseEstimator, source: tags, thread: t}]
+publishers: [{id: out, type: ConsolePublisher, sources: [poses], thread: t}]
+""")
+        self.assertIn("NetworkTablesClient network_client(", code)
+        self.assertIn("HeadingReceiver heading_receiver(network_client, ", code)
+        self.assertIn('"poses"), std::bind_front(&network::HeadingReceiver::at, &heading_receiver));', code)
 
     def test_rejects_mistakes_with_a_clear_message(self):
         cases = [
@@ -53,7 +68,7 @@ publishers: [{id: out, type: ConsolePublisher, sources: [tags], thread: t}]
             ("width: 1280", "width: big", "'width' must be of type int"),
             ("fps: 30", "fsp: 30", "unknown key(s): fsp"),
             ("    device: /dev/video0", "    # no device", "missing 'device'"),
-            ("sources: [poses_napa, poses_opencv]", "sources: [poses_napa]", "nothing uses the output of 'poses_opencv'"),
+            ("sources: [poses_napa, poses_opencv, ", "sources: [poses_napa, ", "nothing uses the output of 'poses_opencv'"),
             ("sources: [poses_napa]", "sources: [front]", "can't publish the images"),
             ("publishers:", "outputs:", "unknown section(s): outputs"),
             ("threads:", "threads: [", "not valid YAML"),

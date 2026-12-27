@@ -2,7 +2,7 @@ MosaicVision
 Copyright (c) 2026 Yoav Rozov
 Licensed under the GNU General Public License, version 3 only (GPL-3.0-only), see LICENSE.
 
-src/stages/estimate/NapaSingleTagEstimator.hpp is ported from NAPA, and builds with NAPA enabled link its library.
+src/stages/estimate/NapaRobotPoseEstimator.hpp and parts of NapaGyroRobotPoseEstimator.hpp are ported from NAPA, and builds with NAPA enabled link its library.
 NAPA's own notice follows.
 
 ----------------------------------------------------------------------
