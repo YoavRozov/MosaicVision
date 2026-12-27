@@ -44,7 +44,8 @@ TEST(PipelineTest, PosesFromAVideoReachTheServer) {
         estimate::OpenCvRobotPoseEstimator estimator(
             {.intrinsics = test::camera(), .mount = {.x = 0.3, .z = 0.889}},
             config::FieldLayout::load(MOSAIC_SOURCE_DIR "/field_maps/2026-rebuilt.json"), {});
-        publish::NetworkTablesPublisher publisher({.server = "127.0.0.1", .port = kPort});
+        const network::NetworkTablesClient client({.server = "127.0.0.1", .port = kPort});
+        publish::NetworkTablesPublisher publisher(client, {});
 
         pipeline::Worker worker({.name = "all"},
                                 pipeline::make_executor(std::bind_front(&detect::ArucoTagDetector::detect, &detector),

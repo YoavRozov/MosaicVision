@@ -72,11 +72,11 @@ TEST(NetworkTablesPublisherTest, ServerReceivesStructsSchemaAndCaptureTime) {
     auto values = server.GetRawTopic("/Test/poses").Subscribe("struct:RobotPose[]", {}, {.sendAll = true});
     auto schema = server.GetRawTopic("/.schema/struct:RobotPose").Subscribe("structschema", {});
     {
-        publish::NetworkTablesPublisher subject(
-            {.server = "127.0.0.1", .client_name = "test", .table = "/Test", .port = kPort});
+        const network::NetworkTablesClient client({.server = "127.0.0.1", .client_name = "test", .port = kPort});
+        publish::NetworkTablesPublisher subject(client, {.table = "/Test"});
         auto send = subject.topic<RobotPose>("poses");
-        for (int i = 0; i < 500 && !subject.is_connected(); ++i) std::this_thread::sleep_for(10ms);
-        ASSERT_TRUE(subject.is_connected());
+        for (int i = 0; i < 500 && !client.is_connected(); ++i) std::this_thread::sleep_for(10ms);
+        ASSERT_TRUE(client.is_connected());
 
         // Time synchronization finishes shortly after connecting, so keep sending like a camera would.
         const auto age = 200ms;

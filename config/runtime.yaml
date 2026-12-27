@@ -7,6 +7,16 @@
 field:
   layout: "../field_maps/2026-rebuilt.json"
 
+# The connection to the roboRIO, for results and for the heading.
+network:
+  server: "127.0.0.1"             # on the robot, remove this line and set your number: team: 5554
+  client_name: "mosaic"
+
+# Where the robot program publishes its heading on the field, for the gyro estimators. See README.md.
+heading:
+  topic: "/Mosaic/heading"
+  max_age_ms: 100
+
 cameras:
   front:
     # PLACEHOLDER VALUES: a rough guess for a 70 degree lens at 1280x720. Poses are only as good as this
@@ -42,11 +52,21 @@ estimators:
     tag_size_m: 0.1651
     corner_noise_px: 1.0
     max_reprojection_error_px: 5.0
+  poses_napa_gyro:
+    tag_size_m: 0.1651
+    corner_noise_px: 1.0
+    max_reprojection_error_px: 5.0
+    heading_std_deg: 1.0          # how far off the gyro's heading may be. Smaller = trust it more, 0 = exact
+    tilt_std_deg: 1.0             # how far the robot may lean: it is assumed to be level
+  poses_opencv_gyro:
+    tag_size_m: 0.1651
+    corner_noise_px: 1.0
+    max_reprojection_error_px: 5.0
+    heading_std_deg: 1.0
+    tilt_std_deg: 1.0
 
 publishers:
   network:
-    server: "127.0.0.1"           # on the robot, remove this line and set your number: team: 5554
-    client_name: "mosaic"
     table: "/Mosaic"
   console:
     min_interval_ms: 200

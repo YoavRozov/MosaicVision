@@ -1,7 +1,10 @@
 #include "config/CameraSetup.hpp"
 #include "config/FieldLayout.hpp"
 #include "config/RuntimeConfig.hpp"
+#include "network/HeadingReceiver.hpp"
+#include "network/NetworkTablesClient.hpp"
 #include "stages/detect/ArucoTagDetector.hpp"
+#include "stages/estimate/GyroPoseSolver.hpp"
 #include "stages/estimate/RobotPoseEstimatorConfig.hpp"
 #include "stages/publish/ConsolePublisher.hpp"
 #include "stages/publish/NetworkTablesPublisher.hpp"
@@ -69,9 +72,15 @@ TEST(RuntimeConfigTest, MistakesNameTheKey) {
               "config: 'detectors.tags': corner_refinement must be none, subpix, contour or apriltag");
     EXPECT_EQ(error_of<config::CameraIntrinsics>("cameras:\n  front: { fx: 900 }\n", "cameras", "front"),
               "config: missing 'cameras.front.fy'");
-    EXPECT_EQ(error_of<publish::NetworkTablesPublisherConfig>("publishers:\n  network: { port: 5810 }\n",
-                                                              "publishers", "network"),
-              "config: 'publishers.network': set either team or server");
+    EXPECT_EQ(error_of<estimate::GyroRobotPoseEstimatorConfig>("estimators:\n  poses: { heading_std_deg: -1 }\n",
+                                                               "estimators", "poses"),
+              "config: 'estimators.poses': heading_std_deg must not be negative");
+    try {
+        (void)parse("network: { port: 5810 }\n").get_section<network::NetworkTablesConfig>("network");
+        FAIL();
+    } catch (const std::runtime_error& e) {
+        EXPECT_STREQ(e.what(), "config: 'network': set either team or server");
+    }
 }
 
 TEST(RuntimeConfigTest, CameraMountMustBeComplete) {
@@ -99,6 +108,10 @@ TEST(RuntimeConfigTest, TheProjectsOwnFileIsValid) {
     EXPECT_NO_THROW((void)runtime.get<detect::NapaTagDetectorConfig>("detectors", "tags_napa"));
 #endif
     EXPECT_NO_THROW((void)runtime.get<estimate::RobotPoseEstimatorConfig>("estimators", "poses_napa"));
+    EXPECT_NO_THROW((void)runtime.get<estimate::GyroRobotPoseEstimatorConfig>("estimators", "poses_napa_gyro"));
+    EXPECT_NO_THROW((void)runtime.get<estimate::GyroRobotPoseEstimatorConfig>("estimators", "poses_opencv_gyro"));
+    EXPECT_NO_THROW((void)runtime.get_section<network::NetworkTablesConfig>("network"));
+    EXPECT_NO_THROW((void)runtime.get_section<network::HeadingConfig>("heading"));
     EXPECT_NO_THROW((void)runtime.get<publish::NetworkTablesPublisherConfig>("publishers", "network"));
     EXPECT_NO_THROW((void)runtime.get<publish::ConsolePublisherConfig>("publishers", "console"));
 }

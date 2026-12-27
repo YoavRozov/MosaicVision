@@ -357,14 +357,14 @@ namespace mosaic::estimate {
 
     // Removes the tag without which the others agree best, and returns their pose. Not simply the one with the
     // largest error: a wrong tag drags the pose along, so the largest error is often on a correct one.
-    // `solve` turns a TagView into an optional Candidate.
+    // `solve` turns a TagView into an optional Candidate, or anything else that has a `fit`.
     template <typename Solve>
-    std::optional<Candidate> drop_one_tag(TagView& view, const Solve& solve) {
-        std::optional<Candidate> best;
+    auto drop_one_tag(TagView& view, const Solve& solve) {
+        decltype(solve(view)) best;
         TagView best_view = view.without(0);
         for (std::size_t i = 0; i < view.size(); ++i) {
             TagView rest = view.without(i);
-            const std::optional<Candidate> candidate = solve(rest);
+            const auto candidate = solve(rest);
             if (candidate && (!best || candidate->fit.rms_px < best->fit.rms_px)) {
                 best = candidate;
                 best_view = std::move(rest);
