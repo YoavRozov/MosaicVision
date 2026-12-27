@@ -58,12 +58,14 @@ estimators:
     max_reprojection_error_px: 5.0
     heading_std_deg: 1.0          # how far off the gyro's heading may be. Smaller = trust it more, 0 = exact
     tilt_std_deg: 1.0             # how far the robot may lean: it is assumed to be level
+    height_std_m: 0.05            # how far it may be from the floor. 100 = let the tags decide
   poses_opencv_gyro:
     tag_size_m: 0.1651
     corner_noise_px: 1.0
     max_reprojection_error_px: 5.0
     heading_std_deg: 1.0
     tilt_std_deg: 1.0
+    height_std_m: 0.05
   # For a LutRobotPoseEstimator with the id poses_lut in pipeline.yaml. It has the gyro estimators' settings, and:
   # poses_lut:
   #   tables: "../lut/front"        # folder with this camera's tables. Relative to this file

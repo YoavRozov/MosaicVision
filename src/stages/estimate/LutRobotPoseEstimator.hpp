@@ -20,6 +20,7 @@
 
 namespace mosaic::estimate {
 
+    // `height_std_m` has no effect here: the tables only have robots that are exactly on the floor.
     struct LutRobotPoseEstimatorConfig : GyroRobotPoseEstimatorConfig {
         std::string tables;             // folder with this camera's tag_<id>.lut files
         double heading_window_deg = 2;  // how far from the gyro's heading to search
