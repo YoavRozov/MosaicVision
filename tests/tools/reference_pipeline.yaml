@@ -1,0 +1,58 @@
+# The graph that src/Main.cpp implements by hand. generate_main_test.py checks that the generator turns this
+# file into exactly that code, so change the two together.
+#
+# Ids may contain lower-case letters, digits and _, and must be unique in the whole file.
+
+# One entry per thread. Everything assigned to the same thread shares it.
+threads:
+  - id: detector0
+    cpu: 1
+  - id: detector1
+    cpu: 2
+  - id: estimator0
+    cpu: 3
+  - id: publisher0
+    cpu: 0
+
+# Every camera has its own thread, so it only chooses a CPU.
+# For a video file, set `playback: true` and give the file as the device.
+cameras:
+  - id: front
+    device: /dev/video0  # on the robot, use a stable name from /dev/v4l/by-id/
+    width: 1280
+    height: 720
+    fps: 30
+    cpu: 0
+
+# Types: NapaTagDetector, ArucoTagDetector
+detectors:
+  - id: tags_napa
+    type: NapaTagDetector
+    source: front
+    thread: detector0
+  - id: tags_aruco
+    type: ArucoTagDetector
+    source: front
+    thread: detector1
+
+# Types: NapaSingleTagEstimator, OpenCvSingleTagEstimator
+estimators:
+  - id: poses_napa
+    type: NapaSingleTagEstimator
+    source: tags_napa
+    thread: estimator0
+  - id: poses_opencv
+    type: OpenCvSingleTagEstimator
+    source: tags_aruco
+    thread: estimator0
+
+# Types: NetworkTablesPublisher, ConsolePublisher
+publishers:
+  - id: network
+    type: NetworkTablesPublisher
+    sources: [poses_napa, poses_opencv]
+    thread: publisher0
+  - id: console
+    type: ConsolePublisher
+    sources: [poses_napa]
+    thread: publisher0

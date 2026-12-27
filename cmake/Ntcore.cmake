@@ -1,0 +1,35 @@
+# Provides the target mosaic::ntcore: WPILib's prebuilt NetworkTables library, statically linked.
+set(WPILIB_VERSION 2026.2.2)
+set(WPILIB_MAVEN https://frcmaven.wpi.edu/artifactory/release/edu/wpi/first)
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(WPILIB_ARCH arm64)
+    set(ntcore_SHA256 46588423efa43b34e984e930ad46429636fca1ec6dad937202514284cd0a5d5e)
+    set(wpinet_SHA256 95c1b4514a2c24edf60d0fb39b663a93c76a2f3665ae6c94792c44c146ba2f77)
+    set(wpiutil_SHA256 dca3307d4b2edec176a2602d64a4ca88886fea6954f1bd8f4cc2e9a2b4f40c91)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+    set(WPILIB_ARCH x86-64)
+    set(ntcore_SHA256 22f8e15464497e1dcb02c6e93450d918859ca730dabd66ed3905a032cc806808)
+    set(wpinet_SHA256 70de4b0bc3f674394d69f9ae83468760d0227750378c8c6ceddea5e7f183f837)
+    set(wpiutil_SHA256 562a6b6e55f107edbc6c0460b719032333287de73f2f68fce219d45b71777283)
+else()
+    message(FATAL_ERROR "WPILib has no prebuilt ntcore for ${CMAKE_SYSTEM_PROCESSOR}; use a 64-bit OS")
+endif()
+set(ntcore_headers_SHA256 dd84eebfe0c0b66fa972bb375f15ba9b46b5986c2f6ce8f34d77171928a220b7)
+set(wpinet_headers_SHA256 3997b1ad6536e0b6d877b98683ee0f9f9fdfc04af6a1a14799aa6524c485a67e)
+set(wpiutil_headers_SHA256 2abf48fdc23b5db29b6a0a9ef0e13595385461f7b597a46510491c759a23c5a7)
+
+find_package(Threads REQUIRED)
+add_library(mosaic_ntcore INTERFACE)
+add_library(mosaic::ntcore ALIAS mosaic_ntcore)
+
+foreach(lib ntcore wpinet wpiutil)  # link order: each one uses those after it
+    set(url ${WPILIB_MAVEN}/${lib}/${lib}-cpp/${WPILIB_VERSION}/${lib}-cpp-${WPILIB_VERSION})
+    FetchContent_Declare(${lib}_headers URL ${url}-headers.zip URL_HASH SHA256=${${lib}_headers_SHA256})
+    FetchContent_Declare(${lib}_binaries URL ${url}-linux${WPILIB_ARCH}static.zip URL_HASH SHA256=${${lib}_SHA256})
+    FetchContent_MakeAvailable(${lib}_headers ${lib}_binaries)
+    target_include_directories(mosaic_ntcore SYSTEM INTERFACE ${${lib}_headers_SOURCE_DIR})
+    target_link_libraries(mosaic_ntcore INTERFACE
+            ${${lib}_binaries_SOURCE_DIR}/linux/${WPILIB_ARCH}/static/lib${lib}.a)
+endforeach()
+target_link_libraries(mosaic_ntcore INTERFACE Threads::Threads ${CMAKE_DL_LIBS})

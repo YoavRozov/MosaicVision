@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PACKAGES: g++ cmake ninja-build git ca-certificates libopencv-dev python3 python3-yaml
+
+jobs:
+  # The ARM job matters most: it has the Raspberry Pi's CPU architecture, whose weaker memory ordering can expose
+  # threading bugs that never show up on a PC. Debian 13 is what the current Raspberry Pi OS is based on.
+  build-and-test:
+    name: ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: x86-64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    timeout-minutes: 40
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $PACKAGES
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wpedantic"
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 120
+      - name: Repeat the threading tests
+        run: ./build/infrastructure_tests --gtest_repeat=20 --gtest_brief=1
+
+  sanitizers:
+    name: ${{ matrix.sanitizer }} (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86-64]
+        sanitizer: [thread, "address,undefined"]
+        include:
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { arch: x86-64, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: debian:trixie
+      # Lets setarch switch off address randomization, which ThreadSanitizer can't always cope with.
+      options: --security-opt seccomp=unconfined
+    timeout-minutes: 40
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends $PACKAGES
+      - uses: actions/checkout@v4
+      # The build type's flags are replaced to leave out -DNDEBUG, which keeps assert() active.
+      # Only the project's own threading code: OpenCV and ntcore aren't built with sanitizers, which would
+      # produce false reports.
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMOSAIC_BUILD_PIPELINE=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=${{ matrix.sanitizer }} -fno-sanitize-recover=all -fno-omit-frame-pointer"
+          -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="-O2 -g"
+          -DCMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE=PRE_TEST
+      - name: Build
+        run: cmake --build build --target infrastructure_tests
+      - name: Test
+        run: setarch "$(uname -m)" -R ./build/infrastructure_tests --gtest_repeat=3 --gtest_brief=1
