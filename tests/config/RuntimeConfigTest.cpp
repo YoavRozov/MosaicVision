@@ -5,6 +5,7 @@
 #include "network/NetworkTablesClient.hpp"
 #include "stages/detect/ArucoTagDetector.hpp"
 #include "stages/estimate/GyroPoseSolver.hpp"
+#include "stages/estimate/LutRobotPoseEstimator.hpp"
 #include "stages/estimate/RobotPoseEstimatorConfig.hpp"
 #include "stages/publish/ConsolePublisher.hpp"
 #include "stages/publish/NetworkTablesPublisher.hpp"
@@ -14,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -93,6 +95,14 @@ TEST(RuntimeConfigTest, CameraMountMustBeComplete) {
     EXPECT_EQ(error_of<config::CameraSetup>(
                   start + ", mount: { x: 0, y: 0, z: 0, roll: 0, pitch: 0, yaw: 0, tilt: 1 } }\n", "cameras", "front"),
               "config: 'cameras.front.mount': unknown key 'tilt'");
+}
+
+TEST(RuntimeConfigTest, PathsAreRelativeToTheFile) {
+    const auto config = parse("estimators:\n  poses: { tables: \"../lut/front\" }\n")
+                            .get<estimate::LutRobotPoseEstimatorConfig>("estimators", "poses");
+    EXPECT_EQ(config.tables, (std::filesystem::path(testing::TempDir()) / "../lut/front").string());
+    EXPECT_EQ(error_of<estimate::LutRobotPoseEstimatorConfig>("", "estimators", "poses"),
+              "config: missing 'estimators.poses.tables'");
 }
 
 TEST(RuntimeConfigTest, MissingFileThrows) {

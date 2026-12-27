@@ -71,3 +71,6 @@ Testing/
 
 # Python
 __pycache__/
+
+# Lookup tables: large, and made for one specific robot
+/lut/

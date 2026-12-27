@@ -33,6 +33,14 @@ NetworkTableInstance.getDefault().flush();
 ```
 Without a heading they publish no pose, and print a message. Don't let vision change the heading you send: give `addVisionMeasurement` a very large std dev for the rotation, e.g. `9999999`.
 
+## Using lookup tables
+`LutRobotPoseEstimator` finds the pose in tables made by the [Pose-Estimation-LUT](https://github.com/YoavRozov/Pose-Estimation-LUT) project, and interpolates between the entries. It needs the robot's heading too.
+1. Generate the tables there with the same map, calibration, mount and tag size as in `config/runtime.yaml`, one folder per camera.
+2. Copy the folder to the Pi, for example to `lut/front`.
+3. Add the estimator to `config/pipeline.yaml` and its `tables` folder to `config/runtime.yaml`, then rebuild.
+
+The program doesn't start if the tables were made for other settings. It finds no pose for tags further away than the tables' `max_range`, and for some that are at the edge of the picture.
+
 ## License and credits
 MosaicVision is licensed under the [GNU General Public License v3.0](LICENSE).
 

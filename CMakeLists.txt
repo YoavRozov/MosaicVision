@@ -120,6 +120,8 @@ if(BUILD_TESTING)
                 tests/network/HeadingTest.cpp
                 tests/stages/detect/TagDetectorTest.cpp
                 tests/stages/estimate/GyroRobotPoseEstimatorTest.cpp
+                tests/stages/estimate/LutRobotPoseEstimatorTest.cpp
+                tests/stages/estimate/LutTableTest.cpp
                 tests/stages/estimate/RobotPoseEstimatorTest.cpp
                 tests/stages/publish/PublisherTest.cpp
                 tests/PipelineTest.cpp
