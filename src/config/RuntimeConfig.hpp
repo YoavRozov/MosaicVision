@@ -3,6 +3,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/core/persistence.hpp>
 
+#include <filesystem>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -39,6 +40,17 @@ namespace mosaic::config {
             const cv::FileNode child = find(key);
             if (child.empty()) throw std::runtime_error("config: missing '" + path_ + "." + key + "'");
             read(key, child, value);
+        }
+
+        // A nested map with its own config struct.
+        template <typename Config>
+        void required_section(const std::string& key, Config& config) const {
+            known_.insert(key);
+            const cv::FileNode child = find(key);
+            if (child.empty()) throw std::runtime_error("config: missing '" + path_ + "." + key + "'");
+            const Section section(path_ + "." + key, child);
+            read_config(section, config);
+            section.reject_unknown_keys();
         }
 
         // Rejects a value with a readable message: s.check(c.fps > 0, "fps must be positive").
@@ -93,7 +105,7 @@ namespace mosaic::config {
 
     class RuntimeConfig {
     public:
-        explicit RuntimeConfig(const std::string& path) {
+        explicit RuntimeConfig(const std::string& path) : folder_(std::filesystem::path(path).parent_path()) {
             try {
                 file_.open(path, cv::FileStorage::READ | cv::FileStorage::FORMAT_YAML);
             } catch (const cv::Exception& e) {
@@ -107,14 +119,28 @@ namespace mosaic::config {
         template <typename Config>
         Config get(const std::string& kind, const std::string& id) const {
             const cv::FileNode entries = file_[kind];
-            const Section section(kind + "." + id, entries.isMap() ? entries[id] : cv::FileNode());
+            return read_all<Config>(Section(kind + "." + id, entries.isMap() ? entries[id] : cv::FileNode()));
+        }
+
+        // Reads a top-level section that isn't about one component, such as `field`.
+        template <typename Config>
+        Config get_section(const std::string& name) const {
+            return read_all<Config>(Section(name, file_[name]));
+        }
+
+        // Paths in the file are relative to its own folder, so the program can be started from anywhere.
+        std::string resolve(const std::string& path) const { return (folder_ / path).string(); }
+
+    private:
+        template <typename Config>
+        static Config read_all(const Section& section) {
             Config config;
             read_config(section, config);
             section.reject_unknown_keys();
             return config;
         }
 
-    private:
+        std::filesystem::path folder_;
         cv::FileStorage file_;
     };
 

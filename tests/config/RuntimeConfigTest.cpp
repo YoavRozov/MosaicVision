@@ -1,7 +1,8 @@
-#include "config/CameraIntrinsics.hpp"
+#include "config/CameraSetup.hpp"
+#include "config/FieldLayout.hpp"
 #include "config/RuntimeConfig.hpp"
 #include "stages/detect/ArucoTagDetector.hpp"
-#include "stages/estimate/SingleTagEstimatorConfig.hpp"
+#include "stages/estimate/RobotPoseEstimatorConfig.hpp"
 #include "stages/publish/ConsolePublisher.hpp"
 #include "stages/publish/NetworkTablesPublisher.hpp"
 #if MOSAIC_WITH_NAPA
@@ -55,7 +56,7 @@ detectors:
 TEST(RuntimeConfigTest, MissingEntriesUseDefaults) {
     const auto runtime = parse("detectors:\n  other: { use_aruco3: true }\n");
     EXPECT_FALSE(runtime.get<detect::ArucoTagDetectorConfig>("detectors", "tags").use_aruco3);
-    EXPECT_DOUBLE_EQ(runtime.get<estimate::SingleTagEstimatorConfig>("estimators", "poses").tag_size_m, 0.1651);
+    EXPECT_DOUBLE_EQ(runtime.get<estimate::RobotPoseEstimatorConfig>("estimators", "poses").tag_size_m, 0.1651);
 }
 
 TEST(RuntimeConfigTest, MistakesNameTheKey) {
@@ -73,18 +74,31 @@ TEST(RuntimeConfigTest, MistakesNameTheKey) {
               "config: 'publishers.network': set either team or server");
 }
 
+TEST(RuntimeConfigTest, CameraMountMustBeComplete) {
+    const std::string start = "cameras:\n  front: { fx: 900, fy: 900, cx: 640, cy: 360";
+    EXPECT_EQ(error_of<config::CameraSetup>(start + " }\n", "cameras", "front"),
+              "config: missing 'cameras.front.mount'");
+    EXPECT_EQ(error_of<config::CameraSetup>(start + ", mount: { x: 0, y: 0, z: 0, roll: 0, pitch: 0 } }\n", "cameras",
+                                            "front"),
+              "config: missing 'cameras.front.mount.yaw'");
+    EXPECT_EQ(error_of<config::CameraSetup>(
+                  start + ", mount: { x: 0, y: 0, z: 0, roll: 0, pitch: 0, yaw: 0, tilt: 1 } }\n", "cameras", "front"),
+              "config: 'cameras.front.mount': unknown key 'tilt'");
+}
+
 TEST(RuntimeConfigTest, MissingFileThrows) {
     EXPECT_THROW(config::RuntimeConfig("/does/not/exist.yaml"), std::runtime_error);
 }
 
 TEST(RuntimeConfigTest, TheProjectsOwnFileIsValid) {
     const config::RuntimeConfig runtime(MOSAIC_SOURCE_DIR "/config/runtime.yaml");
-    EXPECT_NO_THROW((void)runtime.get<config::CameraIntrinsics>("cameras", "front"));
+    EXPECT_NO_THROW((void)runtime.get<config::CameraSetup>("cameras", "front"));
+    EXPECT_NO_THROW((void)config::FieldLayout::load(runtime));  // the path is relative to the file
     EXPECT_NO_THROW((void)runtime.get<detect::ArucoTagDetectorConfig>("detectors", "tags_aruco"));
 #if MOSAIC_WITH_NAPA
     EXPECT_NO_THROW((void)runtime.get<detect::NapaTagDetectorConfig>("detectors", "tags_napa"));
 #endif
-    EXPECT_NO_THROW((void)runtime.get<estimate::SingleTagEstimatorConfig>("estimators", "poses_napa"));
+    EXPECT_NO_THROW((void)runtime.get<estimate::RobotPoseEstimatorConfig>("estimators", "poses_napa"));
     EXPECT_NO_THROW((void)runtime.get<publish::NetworkTablesPublisherConfig>("publishers", "network"));
     EXPECT_NO_THROW((void)runtime.get<publish::ConsolePublisherConfig>("publishers", "console"));
 }

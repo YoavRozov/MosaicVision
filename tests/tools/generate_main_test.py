@@ -37,7 +37,8 @@ publishers: [{id: out, type: ConsolePublisher, sources: [tags], thread: t}]
 """)
         self.assertNotIn("Napa", code)
         self.assertNotIn("NetworkTables", code)
-        self.assertNotIn("_intrinsics", code)
+        self.assertNotIn("_setup", code)
+        self.assertNotIn("field_layout", code)
         self.assertIn(r'.device = "C:\\clips\\a \"b\".avi"', code)
         self.assertIn(".playback = true", code)
 

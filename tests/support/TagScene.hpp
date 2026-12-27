@@ -1,9 +1,12 @@
 #pragma once
 
-#include "config/CameraIntrinsics.hpp"
+#include "config/CameraSetup.hpp"
+#include "config/FieldLayout.hpp"
 #include "stages/estimate/TagGeometry.hpp"
 #include "types/Detections.hpp"
 #include "types/Frame.hpp"
+#include "types/RobotPose.hpp"
+#include "types/Transform.hpp"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
@@ -44,7 +47,7 @@ namespace mosaic::test {
 
     // In OpenCV axes, from the frame of TagGeometry.hpp. On an upright tag that frame's +X points to the viewer's
     // left and +Y down (its corner 0 is the bottom-right one), so facing the camera is a turn around Y.
-    inline estimate::Pose true_pose(const Placement& p) {
+    inline Transform true_pose(const Placement& p) {
         const cv::Matx33d facing(-1, 0, 0, 0, 1, 0, 0, 0, -1);
         const double cy = std::cos(-p.yaw), sy = std::sin(-p.yaw), cx = std::cos(p.pitch), sx = std::sin(p.pitch);
         const cv::Matx33d yaw(cy, 0, sy, 0, 1, 0, -sy, 0, cy);
@@ -52,11 +55,11 @@ namespace mosaic::test {
         return {yaw * pitch * facing, {p.right, p.down, p.forward}};
     }
 
-    inline TagDetection exact_detection(int id, const estimate::Pose& pose, const config::CameraIntrinsics& camera) {
+    inline TagDetection exact_detection(int id, const Transform& pose, const config::CameraIntrinsics& camera) {
         cv::Vec3d rvec;
         cv::Rodrigues(pose.rotation, rvec);
         std::vector<cv::Point2d> pixels;
-        cv::projectPoints(estimate::object_points(kTagSize), rvec, pose.translation, camera.matrix(),
+        cv::projectPoints(estimate::tag_corners(kTagSize), rvec, pose.translation, camera.matrix(),
                           camera.distortion, pixels);
         TagDetection tag{.id = id};
         for (int i = 0; i < 4; ++i) {
@@ -93,8 +96,40 @@ namespace mosaic::test {
         return frame;
     }
 
+    // Exactly what a camera on a robot sees of the field. Deliberately shares no geometry with the estimators: the
+    // corners are written down in WPILib's tag frame (+X out of the face, +Y to the viewer's right, +Z up).
+    inline Detections<TagDetection> look_at_field(const Transform& field_from_robot, const config::CameraSetup& camera,
+                                                  const config::FieldLayout& field) {
+        constexpr double h = kTagSize / 2;
+        const std::array<cv::Vec3d, 4> corners{{{0, h, -h}, {0, -h, -h}, {0, -h, h}, {0, h, h}}};
+        const Transform camera_from_field = (field_from_robot * camera.mount.robot_from_camera()).inverse();
+        Detections<TagDetection> seen;
+        for (const auto& [id, field_from_tag] : field.field_from_tag) {
+            const Transform camera_from_tag = camera_from_field * field_from_tag;
+            if (camera_from_tag.inverse().translation[0] < 0.3) continue;  // seen from behind, or almost from the side
+            std::vector<cv::Point3d> points;
+            for (const cv::Vec3d& corner : corners) {
+                const cv::Vec3d p = camera_from_tag * corner;
+                points.emplace_back(-p[1], -p[2], p[0]);
+            }
+            if (std::ranges::any_of(points, [](const cv::Point3d& p) { return p.z < 0.2; })) continue;
+            std::vector<cv::Point2d> pixels;
+            cv::projectPoints(points, cv::Vec3d(), cv::Vec3d(), camera.intrinsics.matrix(),
+                              camera.intrinsics.distortion, pixels);
+            TagDetection tag{.id = id};
+            bool in_picture = true;
+            for (int i = 0; i < 4; ++i) {
+                tag.corners[2 * i] = pixels[i].x;
+                tag.corners[2 * i + 1] = pixels[i].y;
+                in_picture &= pixels[i].x > 0 && pixels[i].x < 1279 && pixels[i].y > 0 && pixels[i].y < 719;
+            }
+            if (in_picture) seen.items.push_back(tag);
+        }
+        return seen;
+    }
+
     // Angle between two rotations given as quaternions, in radians.
-    inline double angle_between(const TagPose& a, const TagPose& b) {
+    inline double angle_between(const RobotPose& a, const RobotPose& b) {
         // From the distance between the quaternions: acos(dot) would lose all precision for small angles.
         const auto distance = [&](double sign) {
             return std::hypot(std::hypot(a.qw - sign * b.qw, a.qx - sign * b.qx),

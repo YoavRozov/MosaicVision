@@ -15,11 +15,12 @@ On Windows only the threading code and its tests (`infrastructure_tests`) are bu
 
 ## Configuration
 - `config/pipeline.yaml`: which cameras, detectors, estimators and publishers run, and on which CPU. Compiled in, so rebuild after a change. Use another file with `-DMOSAIC_PIPELINE=<file>`.
-- `config/runtime.yaml`: camera calibration, tuning and network settings. Read at startup.
+- `config/runtime.yaml`: field map, camera calibration and position on the robot, tuning and network settings. Read at startup.
+- `field_maps/`: AprilTag maps, in WPILib's own file format and frame.
 
 `src/Main.cpp` is a handwritten example of what `tools/generate_main.py` generates. A test keeps the two identical.
 
 ## License and credits
 MosaicVision is licensed under the [GNU General Public License v3.0](LICENSE).
 
-The NAPA components (`NapaTagDetector`, `NapaSingleTagEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only (see [NOTICE](NOTICE)). To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.
+The NAPA components (`NapaTagDetector`, `NapaRobotPoseEstimator`) use and port code from [NAPA](https://github.com/zwatx/NAPA), Copyright (c) 2026 Zachary Wilson, licensed under GPL-3.0-only (see [NOTICE](NOTICE)). To build without them, use `-DMOSAIC_WITH_NAPA=OFF` and a pipeline that doesn't use them.

@@ -29,9 +29,9 @@ class Component:
 
 FRAME = "Frame"
 TAG_DETECTIONS = "Detections<TagDetection>"
-TAG_POSES = "Detections<TagPose>"
+ROBOT_POSES = "Detections<RobotPose>"
 
-_SINGLE_TAG_CONFIG = "estimate::SingleTagEstimatorConfig"
+_ROBOT_POSE_CONFIG = "estimate::RobotPoseEstimatorConfig"
 
 COMPONENTS: dict[str, dict[str, Component]] = {
     "detectors": {
@@ -43,12 +43,12 @@ COMPONENTS: dict[str, dict[str, Component]] = {
             FRAME, TAG_DETECTIONS),
     },
     "estimators": {
-        "NapaSingleTagEstimator": Component(
-            "stages/estimate/NapaSingleTagEstimator.hpp", "estimate::NapaSingleTagEstimator", _SINGLE_TAG_CONFIG,
-            TAG_DETECTIONS, TAG_POSES),
-        "OpenCvSingleTagEstimator": Component(
-            "stages/estimate/OpenCvSingleTagEstimator.hpp", "estimate::OpenCvSingleTagEstimator", _SINGLE_TAG_CONFIG,
-            TAG_DETECTIONS, TAG_POSES),
+        "NapaRobotPoseEstimator": Component(
+            "stages/estimate/NapaRobotPoseEstimator.hpp", "estimate::NapaRobotPoseEstimator", _ROBOT_POSE_CONFIG,
+            TAG_DETECTIONS, ROBOT_POSES),
+        "OpenCvRobotPoseEstimator": Component(
+            "stages/estimate/OpenCvRobotPoseEstimator.hpp", "estimate::OpenCvRobotPoseEstimator", _ROBOT_POSE_CONFIG,
+            TAG_DETECTIONS, ROBOT_POSES),
     },
     "publishers": {
         "ConsolePublisher": Component(
@@ -60,9 +60,10 @@ COMPONENTS: dict[str, dict[str, Component]] = {
 }
 
 ALWAYS_INCLUDED = [
-    "config/CameraIntrinsics.hpp", "config/RuntimeConfig.hpp", "infrastructure/BroadcastChannel.hpp",
+    "config/CameraSetup.hpp", "config/FieldLayout.hpp", "config/RuntimeConfig.hpp",
+    "infrastructure/BroadcastChannel.hpp",
     "infrastructure/Executor.hpp", "infrastructure/ShutdownSignal.hpp", "infrastructure/Worker.hpp",
-    "stages/capture/CameraCapture.hpp", "types/Detections.hpp", "types/TagPose.hpp",
+    "stages/capture/CameraCapture.hpp", "types/Detections.hpp", "types/RobotPose.hpp",
 ]
 
 # Allowed keys per section: name -> (type, default). A default of ... means the key is required.
@@ -175,10 +176,10 @@ def generate(graph: dict[str, list[dict]]) -> str:
             where, c = f"{section} '{e['id']}'", COMPONENTS[section][e["type"]]
             reader = connect(where, e["source"], c.input)
             camera = camera_of[e["source"]]
-            intrinsics = f"{camera}_intrinsics, " if section == "estimators" else ""
+            setup = f"{camera}_setup, field_layout, " if section == "estimators" else ""
             method = "detect" if section == "detectors" else "estimate"
             variable = f"{e['id']}_{section.removesuffix('s')}"
-            lines.append(f'{c.cpp_class} {variable}({intrinsics}runtime.get<{c.cpp_config}>("{section}", "{e["id"]}"));')
+            lines.append(f'{c.cpp_class} {variable}({setup}runtime.get<{c.cpp_config}>("{section}", "{e["id"]}"));')
             run_on(where, e["thread"], f"pipeline::make_executor(std::bind_front(&{c.cpp_class}::{method}, &{variable}), "
                                        f"{e['id']}_channel, {reader})")
             produced[e["id"]] = c.output
@@ -214,8 +215,8 @@ def generate(graph: dict[str, list[dict]]) -> str:
             f'.width = {c["width"]}, .height = {c["height"]}, .fps = {c["fps"]}, .cpu = {c["cpu"]}, '
             f'.max_readers = {readers[c["id"]]}, .playback = {_cpp_bool(c["playback"])}, .require_at_start = false}});')
         if any(camera_of[e["id"]] == c["id"] for e in graph["estimators"]):
-            cameras.append(f'const auto {c["id"]}_intrinsics = '
-                           f'runtime.get<config::CameraIntrinsics>("cameras", "{c["id"]}");')
+            cameras.append(f'const auto {c["id"]}_setup = '
+                           f'runtime.get<config::CameraSetup>("cameras", "{c["id"]}");')
 
     channels = [
         f"channel::BroadcastChannel<{output[e['id']]}> {e['id']}_channel({readers[e['id']]}, {output[e['id']]}::make_slot);"
@@ -233,7 +234,8 @@ def generate(graph: dict[str, list[dict]]) -> str:
 
     blocks = [
         ["const ShutdownSignal shutdown;  // before any thread exists",
-         "const config::RuntimeConfig runtime(runtime_config_path);"],
+         "const config::RuntimeConfig runtime(runtime_config_path);",
+         *(["const auto field_layout = config::FieldLayout::load(runtime);"] if estimators else [])],
         ["// Cameras", *cameras],
         ["// Channels", *channels],
         ["// Detectors", *detectors],

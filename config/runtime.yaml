@@ -3,6 +3,10 @@
 # Read when the program starts: restart it after a change, no rebuild needed.
 # Entries are named after the ids in pipeline.yaml. Missing keys use the defaults shown; unknown keys are errors.
 
+# The AprilTag map of this season's field. The path is relative to this file.
+field:
+  layout: "../field_maps/2026-rebuilt.json"
+
 cameras:
   front:
     # PLACEHOLDER VALUES: a rough guess for a 70 degree lens at 1280x720. Poses are only as good as this
@@ -12,6 +16,10 @@ cameras:
     cx: 639.5
     cy: 359.5
     distortion: [ 0.0, 0.0, 0.0, 0.0, 0.0 ]
+    # PLACEHOLDER VALUES: where the camera is on the robot. Measure yours.
+    # Metres from the robot's centre at floor level: +x forward, +y left, +z up.
+    # Degrees: +yaw = turned left, +pitch = tilted DOWN (looking up by 20 degrees is pitch: -20).
+    mount: { x: 0.30, y: 0.0, z: 0.25, roll: 0.0, pitch: 0.0, yaw: 0.0 }
 
 detectors:
   tags_napa:
@@ -37,7 +45,7 @@ estimators:
 
 publishers:
   network:
-    server: "127.0.0.1"           # on the robot, remove this line and set your number: team: 1234
+    server: "127.0.0.1"           # on the robot, remove this line and set your number: team: 5554
     client_name: "mosaic"
     table: "/Mosaic"
   console:
