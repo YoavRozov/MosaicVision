@@ -58,6 +58,10 @@ COMPONENTS: dict[str, dict[str, Component]] = {
         "OpenCvGyroRobotPoseEstimator": Component(
             "stages/estimate/OpenCvGyroRobotPoseEstimator.hpp", "estimate::OpenCvGyroRobotPoseEstimator",
             _GYRO_POSE_CONFIG, TAG_DETECTIONS, ROBOT_POSES, uses_heading=True, uses_network=True),
+        "LutRobotPoseEstimator": Component(
+            "stages/estimate/LutRobotPoseEstimator.hpp", "estimate::LutRobotPoseEstimator",
+            "estimate::LutRobotPoseEstimatorConfig", TAG_DETECTIONS, ROBOT_POSES, uses_heading=True,
+            uses_network=True),
     },
     "publishers": {
         "ConsolePublisher": Component(

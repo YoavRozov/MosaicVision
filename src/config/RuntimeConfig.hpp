@@ -23,7 +23,9 @@ namespace mosaic::config {
 
     class Section {
     public:
-        Section(std::string path, cv::FileNode node) : path_(std::move(path)), node_(std::move(node)) {
+        // `folder` is the one that paths in the file are relative to.
+        Section(std::string path, cv::FileNode node, std::filesystem::path folder = {})
+            : path_(std::move(path)), node_(std::move(node)), folder_(std::move(folder)) {
             if (!node_.empty() && !node_.isMap()) throw std::runtime_error("config: '" + path_ + "' must be a map");
         }
 
@@ -42,13 +44,19 @@ namespace mosaic::config {
             read(key, child, value);
         }
 
+        // A file or folder. Relative paths start at the config file's own folder.
+        void required_path(const std::string& key, std::string& value) const {
+            required(key, value);
+            value = (folder_ / value).string();
+        }
+
         // A nested map with its own config struct.
         template <typename Config>
         void required_section(const std::string& key, Config& config) const {
             known_.insert(key);
             const cv::FileNode child = find(key);
             if (child.empty()) throw std::runtime_error("config: missing '" + path_ + "." + key + "'");
-            const Section section(path_ + "." + key, child);
+            const Section section(path_ + "." + key, child, folder_);
             read_config(section, config);
             section.reject_unknown_keys();
         }
@@ -100,6 +108,7 @@ namespace mosaic::config {
 
         std::string path_;
         cv::FileNode node_;
+        std::filesystem::path folder_;
         mutable std::set<std::string> known_;
     };
 
@@ -119,13 +128,14 @@ namespace mosaic::config {
         template <typename Config>
         Config get(const std::string& kind, const std::string& id) const {
             const cv::FileNode entries = file_[kind];
-            return read_all<Config>(Section(kind + "." + id, entries.isMap() ? entries[id] : cv::FileNode()));
+            return read_all<Config>(Section(kind + "." + id, entries.isMap() ? entries[id] : cv::FileNode(),
+                                            folder_));
         }
 
         // Reads a top-level section that isn't about one component, such as `field`.
         template <typename Config>
         Config get_section(const std::string& name) const {
-            return read_all<Config>(Section(name, file_[name]));
+            return read_all<Config>(Section(name, file_[name], folder_));
         }
 
         // Paths in the file are relative to its own folder, so the program can be started from anywhere.

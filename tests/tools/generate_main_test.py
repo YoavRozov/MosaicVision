@@ -56,6 +56,11 @@ publishers: [{id: out, type: ConsolePublisher, sources: [poses], thread: t}]
         self.assertIn("HeadingReceiver heading_receiver(network_client, ", code)
         self.assertIn('"poses"), std::bind_front(&network::HeadingReceiver::at, &heading_receiver));', code)
 
+    def test_lut_estimators_get_their_tables_from_the_runtime_config(self):
+        code = build(REFERENCE.replace("type: NapaGyroRobotPoseEstimator", "type: LutRobotPoseEstimator"))
+        self.assertIn("estimate::LutRobotPoseEstimator poses_napa_gyro_estimator(front_setup, field_layout, "
+                      "runtime.get<estimate::LutRobotPoseEstimatorConfig>", code)
+
     def test_rejects_mistakes_with_a_clear_message(self):
         cases = [
             ("source: front", "source: back", "source 'back' doesn't exist"),

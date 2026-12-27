@@ -20,6 +20,13 @@ namespace mosaic {
         Transform inverse() const { return {rotation.t(), -(rotation.t() * translation)}; }
     };
 
+    // Of a unit quaternion.
+    inline cv::Matx33d rotation_from_quaternion(double w, double x, double y, double z) {
+        return {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
+                2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
+    }
+
     // The same angles as WPILib's Rotation3d(roll, pitch, yaw), but in degrees: around X, then Y, then Z.
     inline cv::Matx33d rotation_from_degrees(double roll, double pitch, double yaw) {
         constexpr double kDegree = std::numbers::pi / 180;

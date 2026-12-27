@@ -64,6 +64,10 @@ estimators:
     max_reprojection_error_px: 5.0
     heading_std_deg: 1.0
     tilt_std_deg: 1.0
+  # For a LutRobotPoseEstimator with the id poses_lut in pipeline.yaml. It has the gyro estimators' settings, and:
+  # poses_lut:
+  #   tables: "../lut/front"        # folder with this camera's tables. Relative to this file
+  #   heading_window_deg: 2.0       # how far from the gyro's heading to search
 
 publishers:
   network:

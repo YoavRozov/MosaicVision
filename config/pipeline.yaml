@@ -37,6 +37,7 @@ detectors:
 
 # Types: NapaRobotPoseEstimator, OpenCvRobotPoseEstimator, and with the heading from the robot's gyro:
 #        NapaGyroRobotPoseEstimator, OpenCvGyroRobotPoseEstimator
+#        LutRobotPoseEstimator (also needs lookup tables, see README.md)
 estimators:
   - id: poses_napa
     type: NapaRobotPoseEstimator

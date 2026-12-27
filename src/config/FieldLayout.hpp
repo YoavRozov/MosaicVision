@@ -67,7 +67,8 @@ namespace mosaic::config {
                 const double norm = cv::norm(wxyz);
                 check(std::abs(norm - 1) < 0.01, name + ": the quaternion must have length 1");
                 wxyz *= 1 / norm;
-                const Transform field_from_tag{rotation(wxyz), {number(t, "x"), number(t, "y"), number(t, "z")}};
+                const Transform field_from_tag{rotation_from_quaternion(wxyz[0], wxyz[1], wxyz[2], wxyz[3]),
+                                               {number(t, "x"), number(t, "y"), number(t, "z")}};
 
                 // Catches files with another origin, which would otherwise give believable but wrong poses.
                 constexpr double kMargin = 0.5;
@@ -79,14 +80,6 @@ namespace mosaic::config {
             }
             check(!layout.field_from_tag.empty(), "there are no tags in it");
             return layout;
-        }
-
-    private:
-        static cv::Matx33d rotation(const cv::Vec4d& q) {
-            const double w = q[0], x = q[1], y = q[2], z = q[3];
-            return {1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
-                    2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
-                    2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)};
         }
     };
 
