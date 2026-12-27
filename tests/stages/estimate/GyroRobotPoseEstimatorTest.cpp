@@ -132,7 +132,8 @@ TYPED_TEST(GyroRobotPoseEstimatorTest, StdDevsMatchTheRealScatter) {
         cv::Vec6d squares, reported;
         for (int n = 0; n < kSamples; ++n) {
             // Small angles, so leaning around the field's axes and around the robot's scatter the same.
-            const Transform robot = robot_at(x, y, heading, 0.4 * normal(random), 0.4 * normal(random));
+            Transform robot = robot_at(x, y, heading, 0.4 * normal(random), 0.4 * normal(random));
+            robot.translation[2] = config.height_std_m * normal(random);
             auto tags = test::look_at_field(robot, camera, field());
             add_noise(tags, random, 1);
             const double measured = heading + 0.7 * normal(random);
@@ -140,7 +141,7 @@ TYPED_TEST(GyroRobotPoseEstimatorTest, StdDevsMatchTheRealScatter) {
             ASSERT_EQ(out.items.size(), 1u);
             const RobotPose& p = out.items[0];
             const double turn = std::remainder(heading_of(p) - heading * kDegree, 2 * std::numbers::pi);
-            const cv::Vec6d error(p.x - x, p.y - y, p.z, turn), sigma(p.std_x, p.std_y, p.std_z, p.std_rz);
+            const cv::Vec6d error(p.x - x, p.y - y, p.z - robot.translation[2], turn), sigma(p.std_x, p.std_y, p.std_z, p.std_rz);
             squares += error.mul(error);
             reported += sigma;
         }
@@ -167,11 +168,12 @@ TYPED_TEST(GyroRobotPoseEstimatorTest, SeveralTagsCorrectASmallHeadingError) {
 TYPED_TEST(GyroRobotPoseEstimatorTest, ZeroUncertaintyMeansExactlyTheGyrosHeading) {
     const auto camera = tilted_camera();
     estimate::GyroRobotPoseEstimatorConfig config;
-    config.heading_std_deg = config.tilt_std_deg = 0;
+    config.heading_std_deg = config.tilt_std_deg = config.height_std_m = 0;
     const auto tags = test::look_at_field(robot_at(5.2, 4.6, 150), camera, field());
     const auto out = this->estimate(tags, camera, 150.2, config);
     ASSERT_EQ(out.items.size(), 1u);
     EXPECT_NEAR(heading_of(out.items[0]), 150.2 * kDegree, 1e-9);
+    EXPECT_NEAR(out.items[0].z, 0, 1e-9);
     EXPECT_NEAR(out.items[0].qx, 0, 1e-9);
     EXPECT_NEAR(out.items[0].qy, 0, 1e-9);
     EXPECT_NEAR(out.items[0].std_rz, 0, 1e-9);
@@ -219,4 +221,44 @@ TYPED_TEST(GyroRobotPoseEstimatorTest, AsksForTheHeadingAtTheTimeOfThePicture) {
     }).estimate(tags, out);
     EXPECT_EQ(asked, tags.timestamp);
     EXPECT_EQ(out.items.size(), 1u);
+}
+
+TYPED_TEST(GyroRobotPoseEstimatorTest, UsesTheFloor) {
+    const auto camera = tilted_camera();
+    estimate::GyroRobotPoseEstimatorConfig tags_only;
+    tags_only.height_std_m = 100;
+    Transform raised = robot_at(8.31, 4.02, -10);
+    raised.translation[2] = 0.1;  // driving over something
+    const auto tags = test::look_at_field(raised, camera, field());
+    ASSERT_FALSE(tags.items.empty());
+
+    const auto free = this->estimate(tags, camera, -10, tags_only);
+    ASSERT_EQ(free.items.size(), 1u);
+    EXPECT_NEAR(free.items[0].z, 0.1, 1e-3);
+    EXPECT_NEAR(free.items[0].x, 8.31, 1e-3);
+
+    // Expecting the floor must not cost the pose, and must make the height more certain.
+    const auto floor = this->estimate(tags, camera, -10);
+    ASSERT_EQ(floor.items.size(), 1u);
+    EXPECT_NEAR(floor.items[0].x, 8.31, 0.05);
+    EXPECT_NEAR(floor.items[0].y, 4.02, 0.05);
+    EXPECT_LT(floor.items[0].std_z, free.items[0].std_z);
+    EXPECT_LE(floor.items[0].std_z, 0.05);
+}
+
+// Three distant tags close together: OpenCV's solver gets stuck a metre away from the robot here.
+TYPED_TEST(GyroRobotPoseEstimatorTest, PublishesNoUnfinishedSolution) {
+    const config::CameraSetup camera{
+        .intrinsics = {.fx = 1027.045534, .fy = 1019.595674, .cx = 647.337245, .cy = 314.937270}, .mount = {.x = 0.25, .z = 0.85}};
+    estimate::GyroRobotPoseEstimatorConfig config;
+    config.heading_std_deg = 0.5;
+    config.corner_noise_px = 0.3;
+    Detections<TagDetection> tags;
+    tags.items = {{.id = 17, .corners = {998.80, 309.98, 967.89, 309.31, 968.36, 281.56, 999.09, 281.42}},
+                  {.id = 29, .corners = {1060.59, 340.79, 1042.64, 340.66, 1042.83, 323.96, 1060.52, 324.12}},
+                  {.id = 30, .corners = {1108.89, 341.93, 1089.71, 341.78, 1090.01, 324.81, 1109.60, 324.65}}};
+    const auto out = this->estimate(tags, camera, -152.8308, config);
+    ASSERT_EQ(out.items.size(), 1u);
+    EXPECT_NEAR(out.items[0].x, 11.0527, 0.15);
+    EXPECT_NEAR(out.items[0].y, 1.5853, 0.15);
 }

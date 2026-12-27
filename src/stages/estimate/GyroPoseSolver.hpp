@@ -5,9 +5,11 @@
 
 #include <opencv2/calib3d.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <utility>
@@ -15,100 +17,159 @@
 namespace mosaic::estimate {
 
     struct GyroRobotPoseEstimatorConfig : RobotPoseEstimatorConfig {
-        // How far off the gyro's heading, and the assumption that the robot is level, may be (1 sigma). Smaller values
-        // trust them more compared to the tags. 0 uses them exactly as they are.
+        // How far off the gyro's heading, and the assumptions that the robot is level and on the floor, may be (1 sigma).
+        // Smaller values trust them more compared to the tags. 0 uses them exactly as they are.
         double heading_std_deg = 1.0;
         double tilt_std_deg = 1.0;
+        double height_std_m = 0.05;  // a large value, such as 100, lets the tags alone decide the height
     };
 
     inline void read_config(const config::Section& s, GyroRobotPoseEstimatorConfig& c) {
         read_config(s, static_cast<RobotPoseEstimatorConfig&>(c));
         s.optional("heading_std_deg", c.heading_std_deg);
         s.optional("tilt_std_deg", c.tilt_std_deg);
+        s.optional("height_std_m", c.height_std_m);
         s.check(c.heading_std_deg >= 0, "heading_std_deg must not be negative");
         s.check(c.tilt_std_deg >= 0, "tilt_std_deg must not be negative");
+        s.check(c.height_std_m >= 0, "height_std_m must not be negative");
     }
 
     // The robot's heading on the field at a moment, in radians, or nothing if it isn't known.
     using HeadingLookup = std::function<std::optional<double>(std::chrono::steady_clock::time_point)>;
 
-    // The least squares problem that the gyro estimators solve. The unknowns are
-    //   * camera_from_field's translation, in metres, and
-    //   * how far its rotation is from the one the gyro says, around the field's axes, in units of its uncertainty.
-    // The errors are those of the corners in pixels, and the second part of the unknowns times the corner noise: being
-    // wrong by 1 sigma costs the same for a corner and for the gyro.
+    // The least squares problem that the gyro estimators solve. The unknowns are the robot's
+    //   * x and y on the field, in metres, and
+    //   * height, lean around the field's x and y axes, and turn compared to the gyro's heading. These four are expected
+    //     to be 0, and are in units of their uncertainty.
+    // The errors are those of the corners in pixels, and the last four unknowns times the corner noise: being wrong by
+    // 1 sigma costs the same for a corner, the gyro and the floor.
     class GyroPoseProblem {
     public:
         using Unknowns = cv::Matx61d;
 
-        GyroPoseProblem(const cv::Matx33d& gyro_rotation, const cv::Vec3d& rotation_sigmas, const TagView& view,
-                        const config::CameraIntrinsics& camera, double corner_noise_px)
-            : gyro_rotation_(gyro_rotation), by_sigma_(gyro_rotation * cv::Matx33d::diag(rotation_sigmas)),
-              image_(view.image), camera_matrix_(camera.matrix()), distortion_(camera.distortion),
-              corner_noise_px_(corner_noise_px) {
-            for (const cv::Point3d& p : view.object) rotated_.emplace_back(gyro_rotation * cv::Vec3d(p));
-        }
+        // `rays`: the corners without lens distortion, at depth 1.
+        GyroPoseProblem(double heading, const cv::Vec4d& sigmas, const Transform& camera_from_robot, const TagView& view,
+                        const ImagePoints& rays, const config::CameraIntrinsics& camera, double corner_noise_px)
+            : level_(rotation_from_degrees(0, 0, heading * 180 / std::numbers::pi)), sigmas_(sigmas),
+              camera_from_robot_(camera_from_robot), object_(view.object), rays_(rays), fx_(camera.fx), fy_(camera.fy),
+              corner_noise_px_(corner_noise_px) {}
 
-        // `errors` gets one row per error, `jacobian` one column per unknown.
-        void evaluate(const Unknowns& x, cv::Mat& errors, cv::Mat& jacobian) const {
-            const int corners = static_cast<int>(image_.size());
-            ImagePoints projected;
-            cv::Mat d;  // columns: turn, translation, ...
-            cv::projectPoints(rotated_, turn(x), cv::Vec3d(x(0), x(1), x(2)), camera_matrix_, distortion_, projected, d);
-            errors = cv::Mat::zeros(2 * corners + 3, 1, CV_64F);
-            jacobian = cv::Mat::zeros(2 * corners + 3, 6, CV_64F);
-            for (int i = 0; i < corners; ++i) {
-                errors.at<double>(2 * i) = projected[i].x - image_[i].x;
-                errors.at<double>(2 * i + 1) = projected[i].y - image_[i].y;
+        int error_count() const { return static_cast<int>(2 * rays_.size()) + 4; }
+
+        // Calls f(error, row of the Jacobian) for every error. False if a corner would be behind the camera.
+        template <typename F>
+        bool for_each_error(const Unknowns& x, const F& f) const {
+            const cv::Vec3d lean = this->lean(x);
+            const Transform robot = field_from_robot(x);
+            const cv::Matx33d camera_from_field = camera_from_robot_.rotation * robot.rotation.t();
+            // Turning by a bit more than `lean` isn't quite the same as adding the two; this corrects for that.
+            const cv::Matx33d lean_step = cv::Matx33d::eye() + 0.5 * cross_matrix(lean);
+            for (std::size_t i = 0; i < rays_.size(); ++i) {
+                const cv::Vec3d arm = cv::Vec3d(object_[i]) - robot.translation;
+                const cv::Vec3d p = camera_from_field * arm + camera_from_robot_.translation;
+                if (!(p[2] > 1e-3)) return false;  // also for NaN
+                const double u = p[0] / p[2], v = p[1] / p[2];
+                const cv::Matx33d by_turn = camera_from_field * cross_matrix(arm) * lean_step;
+                cv::Matx61d du, dv;
+                for (int k = 0; k < 6; ++k) {
+                    const cv::Vec3d d = k < 3 ? cv::Vec3d(-camera_from_field(0, k), -camera_from_field(1, k), -camera_from_field(2, k))
+                                              : cv::Vec3d(by_turn(0, k - 3), by_turn(1, k - 3), by_turn(2, k - 3));
+                    const double scale = k < 2 ? 1 : sigmas_[k - 2];
+                    du(k) = scale * fx_ * (d[0] - u * d[2]) / p[2];
+                    dv(k) = scale * fy_ * (d[1] - v * d[2]) / p[2];
+                }
+                f(fx_ * (u - rays_[i].x), du);
+                f(fy_ * (v - rays_[i].y), dv);
             }
-            d.colRange(3, 6).copyTo(jacobian(cv::Rect(0, 0, 3, 2 * corners)));
-            cv::Mat(d.colRange(0, 3) * cv::Mat(by_sigma_)).copyTo(jacobian(cv::Rect(3, 0, 3, 2 * corners)));
-            for (int i = 0; i < 3; ++i) {
-                errors.at<double>(2 * corners + i) = corner_noise_px_ * x(3 + i);
-                jacobian.at<double>(2 * corners + i, 3 + i) = corner_noise_px_;
+            for (int k = 2; k < 6; ++k) {
+                cv::Matx61d row = cv::Matx61d::zeros();
+                row(k) = corner_noise_px_;
+                f(corner_noise_px_ * x(k), row);
             }
+            return true;
         }
 
-        Transform camera_from_field(const Unknowns& x) const {
-            cv::Matx33d turned;
-            cv::Rodrigues(turn(x), turned);
-            return {turned * gyro_rotation_, {x(0), x(1), x(2)}};
+        // J^T J, J^T error and the sum of the squared errors.
+        struct Normal {
+            cv::Matx66d information = cv::Matx66d::zeros();
+            cv::Matx61d gradient = cv::Matx61d::zeros();
+            double squared_error = 0;
+        };
+        Normal normal(const Unknowns& x) const {
+            Normal n;
+            const bool in_front = for_each_error(x, [&](double error, const cv::Matx61d& row) {
+                for (int i = 0; i < 6; ++i) {
+                    for (int j = 0; j <= i; ++j) n.information(i, j) += row(i) * row(j);
+                    n.gradient(i) += row(i) * error;
+                }
+                n.squared_error += error * error;
+            });
+            for (int i = 0; i < 6; ++i)
+                for (int j = i + 1; j < 6; ++j) n.information(i, j) = n.information(j, i);
+            if (!in_front) n.squared_error = std::numeric_limits<double>::infinity();
+            return n;
         }
 
-        // Of camera_from_field, as in ReprojectionFit.
-        std::optional<cv::Matx66d> covariance(const Unknowns& x) const {
-            cv::Mat errors, jacobian;
-            evaluate(x, errors, jacobian);
-            const cv::Matx66d information = cv::Mat(jacobian.t() * jacobian);
+        Transform field_from_robot(const Unknowns& x) const {
+            cv::Matx33d leaning;
+            cv::Rodrigues(lean(x), leaning);
+            return {leaning * level_, {x(0), x(1), sigmas_[0] * x(2)}};
+        }
+
+        // Only `rms_px` and `worst_tag_rms_px` are filled in.
+        ReprojectionFit fit(const Unknowns& x) const {
+            ReprojectionFit fit;
+            const std::size_t count = 2 * rays_.size();
+            std::size_t i = 0;
+            double sum = 0, tag = 0;
+            const bool in_front = for_each_error(x, [&](double error, const cv::Matx61d&) {
+                if (i >= count) return;
+                sum += error * error;
+                tag = (i % 8 == 0 ? 0 : tag) + error * error;
+                if (++i % 8 == 0) fit.worst_tag_rms_px = std::max(fit.worst_tag_rms_px, std::sqrt(tag / 4));
+            });
+            fit.rms_px = std::sqrt(sum / static_cast<double>(rays_.size()));
+            if (!in_front) fit.rms_px = fit.worst_tag_rms_px = std::numeric_limits<double>::infinity();
+            return fit;
+        }
+
+        // The robot's pose, with the covariance of [x, y, z, rx, ry, rz] around the field's axes.
+        std::optional<RobotSolution> solution(const Unknowns& x) const {
             bool ok = false;
-            const cv::Matx66d inverse = information.inv(cv::DECOMP_CHOLESKY, &ok);
-            if (!ok || !cv::checkRange(inverse)) return std::nullopt;
-            cv::Matx66d to_pose = cv::Matx66d::eye();
-            for (int row = 0; row < 3; ++row)
-                for (int col = 0; col < 3; ++col) to_pose(3 + row, 3 + col) = by_sigma_(row, col);
-            return corner_noise_px_ * corner_noise_px_ * (to_pose * inverse * to_pose.t());
+            cv::Matx66d covariance = normal(x).information.inv(cv::DECOMP_CHOLESKY, &ok);
+            if (!ok || !cv::checkRange(covariance)) return std::nullopt;
+            for (int i = 0; i < 6; ++i)
+                for (int j = 0; j < 6; ++j)
+                    covariance(i, j) *= corner_noise_px_ * corner_noise_px_ * (i < 2 ? 1 : sigmas_[i - 2]) *
+                                        (j < 2 ? 1 : sigmas_[j - 2]);
+            return RobotSolution{field_from_robot(x), covariance};
         }
 
     private:
-        // Around the camera's axes, in radians.
-        cv::Vec3d turn(const Unknowns& x) const { return by_sigma_ * cv::Vec3d(x(3), x(4), x(5)); }
+        // Around the field's axes, in radians. Includes the turn compared to the gyro.
+        cv::Vec3d lean(const Unknowns& x) const { return {sigmas_[1] * x(3), sigmas_[2] * x(4), sigmas_[3] * x(5)}; }
 
-        cv::Matx33d gyro_rotation_, by_sigma_;
-        ObjectPoints rotated_;
-        ImagePoints image_;
-        cv::Matx33d camera_matrix_;
-        std::vector<double> distortion_;
-        double corner_noise_px_;
+        static cv::Matx33d cross_matrix(const cv::Vec3d& v) { return {0, -v[2], v[1], v[2], 0, -v[0], -v[1], v[0], 0}; }
+
+        cv::Matx33d level_;  // field from robot, as the gyro says
+        cv::Vec4d sigmas_;   // height, lean x, lean y, heading
+        Transform camera_from_robot_;
+        ObjectPoints object_;
+        ImagePoints rays_;
+        double fx_, fy_, corner_noise_px_;
     };
 
     // What the gyro estimators have in common. The gyro's heading, and the assumption that the robot is level, tell how
-    // the camera is turned. That removes the weak spot of the other estimators: how the robot is turned relative to a
+    // the camera is turned, and the floor tells how high it is. That removes the weak spot of the other estimators: how the robot is turned relative to a
     // distant tag is hardly visible in the picture, and an error in it moves the robot sideways. There is no mirrored
     // pose either.
     //
     // The heading isn't taken as exact, but as a measurement next to the corners. With few or distant tags it decides.
     // With several tags at different distances the picture shows the rotation much better than any gyro; insisting on a
     // heading that is 0.5 degrees off would then make correct tags contradict each other.
+    //
+    // The floor helps with distant tags: with a known height, how high a tag appears also tells its distance. How much it
+    // helps depends on how level the robot stays (`tilt_std_deg`), because leaning moves the tag in the picture too.
     //
     // Where the heading decides, the pose is only as good as the heading: 1 degree is 9 cm at 5 m from the tags, and
     // it doesn't show in the reprojection error.
@@ -133,21 +194,22 @@ namespace mosaic::estimate {
             constexpr double kDegree = std::numbers::pi / 180;
             const cv::Matx33d gyro_rotation =
                 camera_from_robot_.rotation * rotation_from_degrees(0, 0, *heading / kDegree).t();
-            const cv::Vec3d sigmas(cfg_.tilt_std_deg * kDegree, cfg_.tilt_std_deg * kDegree,
+            const cv::Vec4d sigmas(cfg_.height_std_m, cfg_.tilt_std_deg * kDegree, cfg_.tilt_std_deg * kDegree,
                                    cfg_.heading_std_deg * kDegree);
 
             const auto solve = [&](const TagView& v) -> std::optional<Solution> {
                 ImagePoints rays;
                 cv::undistortPoints(v.image, rays, camera_.matrix(), camera_.distortion);
-                const cv::Vec3d start = translation_for(gyro_rotation, v.object, rays);
-                if (!std::isfinite(fit({gyro_rotation, start}, v).rms_px)) return std::nullopt;
-
-                Solution s{.problem = {gyro_rotation, sigmas, v, camera_, cfg_.corner_noise_px},
-                           .unknowns = {start[0], start[1], start[2], 0, 0, 0}, .fit = {}};
+                const Transform start = Transform{gyro_rotation, translation_for(gyro_rotation, v.object, rays)}.inverse() *
+                                        camera_from_robot_;
+                Solution s{.problem = {*heading, sigmas, camera_from_robot_, v, rays, camera_, cfg_.corner_noise_px},
+                           .unknowns = {start.translation[0], start.translation[1], 0, 0, 0, 0}, .fit = {}};
+                if (!std::isfinite(s.problem.fit(s.unknowns).rms_px)) return std::nullopt;
                 minimize(s.problem, s.unknowns);
-                s.fit = fit(s.problem.camera_from_field(s.unknowns), v);
-                const double turned_sigmas = std::hypot(s.unknowns(3), s.unknowns(4), s.unknowns(5));
-                if (!std::isfinite(s.fit.rms_px) || !(turned_sigmas < kMaxSigmas)) return std::nullopt;
+                s.fit = s.problem.fit(s.unknowns);
+                const auto& x = s.unknowns;
+                const double sigmas_off = std::hypot(std::hypot(x(2), x(3)), std::hypot(x(4), x(5)));
+                if (!std::isfinite(s.fit.rms_px) || !(sigmas_off < kMaxSigmas)) return std::nullopt;
                 return s;
             };
             const auto fits = [&](const std::optional<Solution>& s) {
@@ -156,15 +218,14 @@ namespace mosaic::estimate {
             std::optional<Solution> best = solve(view);
             while (!fits(best) && view.size() > 2) best = drop_one_tag(view, solve);
             if (!fits(best)) return;
-            const auto covariance = best->problem.covariance(best->unknowns);
-            if (!covariance) return;
-            out.items.push_back(to_robot_pose(robot_solution(best->problem.camera_from_field(best->unknowns),
-                                                             variance_factor * *covariance, camera_from_robot_),
-                                              view.size(), best->fit.rms_px, 0));
+            auto solution = best->problem.solution(best->unknowns);
+            if (!solution) return;
+            solution->covariance *= variance_factor;
+            out.items.push_back(to_robot_pose(*solution, view.size(), best->fit.rms_px, 0));
         }
 
     private:
-        // Tags that want the robot turned by more than this contradict the gyro.
+        // Tags that want the robot further than this from the gyro's heading, level and the floor contradict them.
         static constexpr double kMaxSigmas = 5;
 
         struct Solution {
@@ -172,10 +233,6 @@ namespace mosaic::estimate {
             GyroPoseProblem::Unknowns unknowns;
             ReprojectionFit fit;
         };
-
-        ReprojectionFit fit(const Transform& camera_from_field, const TagView& view) const {
-            return fit_reprojection(camera_from_field, view.object, view.image, camera_, cfg_.corner_noise_px);
-        }
 
         config::CameraIntrinsics camera_;
         Transform camera_from_robot_;

@@ -28,23 +28,20 @@ namespace mosaic::estimate {
         // Gauss-Newton steps, each shortened if necessary, until they don't help any more.
         static void minimize(const GyroPoseProblem& problem, GyroPoseProblem::Unknowns& x) {
             constexpr int kMaxIterations = 10;
-            cv::Mat errors, jacobian, next_errors, next_jacobian;
-            problem.evaluate(x, errors, jacobian);
+            GyroPoseProblem::Normal now = problem.normal(x);
             for (int iteration = 0; iteration < kMaxIterations; ++iteration) {
-                cv::Matx66d a = cv::Mat(jacobian.t() * jacobian);
-                const cv::Matx61d b = cv::Mat(jacobian.t() * errors);
-                const double damping = 1e-9 * cv::trace(a) / 6 + 1e-12;
-                for (int i = 0; i < 6; ++i) a(i, i) += damping;
-                const cv::Matx61d step = a.solve(b, cv::DECOMP_CHOLESKY);
+                cv::Matx66d a = now.information;
+                for (int i = 0; i < 6; ++i) a(i, i) += 1e-9 * a(i, i) + 1e-12;
+                const cv::Matx61d step = a.solve(now.gradient, cv::DECOMP_CHOLESKY);
                 bool better = false;
                 for (const double scale : {1.0, 0.5, 0.25}) {
                     const GyroPoseProblem::Unknowns next = x - scale * step;
-                    problem.evaluate(next, next_errors, next_jacobian);
-                    better = next_errors.dot(next_errors) < errors.dot(errors);
-                    if (!better) continue;
+                    const GyroPoseProblem::Normal after = problem.normal(next);
+                    if (!(after.squared_error < now.squared_error)) continue;
+                    // Stop when only rounding errors are left to win.
+                    better = now.squared_error - after.squared_error > 1e-9 * (1 + now.squared_error);
                     x = next;
-                    std::swap(errors, next_errors);
-                    std::swap(jacobian, next_jacobian);
+                    now = after;
                     break;
                 }
                 if (!better) return;
